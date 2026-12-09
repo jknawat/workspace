@@ -55,3 +55,13 @@ contract_size = 1.0
 # itself calculates it. Authoritative: tick_value/tick_size is
 # wrong by 10x on this server's gold.
 money_per_price_unit = 1.0
+
+[symbols.USTECm]
+digits = 2
+point = 0.01
+tick_size = 0.01
+tick_value = 0.01
+volume_min = 0.05
+volume_step = 0.01
+volume_max = 500.0
+contract_size = 1.0
