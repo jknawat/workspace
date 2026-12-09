@@ -1,0 +1,13 @@
+{
+	"autodeskProduct":	"Fusion",
+	"type":	"addin",
+	"id":	"6f3c1e2a-9b7d-4c51-8e0f-2c1a8d4b7e90",
+	"author":	"Jack",
+	"description":	{
+		"":	"Local bridge so Claude Code can drive Fusion through MCP (127.0.0.1 only, token-protected)."
+	},
+	"version":	"0.1.0",
+	"runOnStartup":	true,
+	"supportedOS":	"windows|mac",
+	"editEnabled":	true
+}

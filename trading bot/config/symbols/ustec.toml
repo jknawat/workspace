@@ -1,0 +1,76 @@
+# Nasdaq 100 (USTECm at Exness), traded on ICT/SMC structure.
+#
+# Switched on 2026-11-24, replacing gold's ema_pullback. Built from the
+# gbpusd.toml ICT template; bounds below come from profile_symbol.py on 20,000
+# real M5 bars (2026-08-13 -> 2026-11-24).
+#
+# NOT BACKTESTED. ict_confluence needs MT5's structure snapshot, which CSV
+# replay does not have (docs/ICT_STRATEGY.md, docs/BACKTEST_FINDINGS.md). The
+# demo account is the test. Journal every signal and review before trusting it.
+#
+# Needs the SMC_Snapshot_Export EA attached to a USTECm M5 chart. Without a
+# fresh USTECm_M5.json this symbol takes no trades at all -- it fails closed.
+
+symbol = "USTECm"
+strategy = "ict_confluence"
+enabled = true
+weight = 1.0
+sides = ["LONG", "SHORT"]
+
+[session]
+start = "07:00"       # UTC. London open through the New York afternoon.
+end = "20:00"
+weekdays = [0, 1, 2, 3, 4]
+
+[params]
+zone_concepts = ["ORDER_BLOCK", "FVG", "BREAKER"]
+zone_states = []
+# 1 price point = 100 broker points here. 300 points = 3.0 index points,
+# about 12% of a median ATR -- a near-miss wick still counts.
+zone_tolerance_points = 300.0
+zone_max_age_minutes = 480.0
+zone_min_strength = 0.0
+
+require_bias = true
+bias_concepts = ["BOS", "CHOCH", "MSS"]
+
+confirmation = "candle"
+confirm_max_bars = 3
+
+# Median ATR(14) 25.4 index points. min_sl_atr 0.5 keeps the stop >= ~12.7
+# points, so $10 risk never asks for more than ~0.8 lots.
+atr_period = 14
+sl_buffer_atr = 0.5
+min_sl_atr = 0.5
+max_sl_atr = 6.0
+target = "rr"
+tp_rr = 2.0
+cooldown_bars = 6
+one_entry_per_zone = true
+
+[filters.ict_snapshot]
+concepts = ["ORDER_BLOCK", "FVG"]
+
+[filters.session]
+
+[filters.ict_killzone]
+names = ["london", "new york"]
+
+[filters.ict_premium_discount]
+
+# Measured spread 112 points (1.12 index points) outside US hours. 250 leaves
+# headroom for the open without letting news spikes through.
+[filters.spread]
+max_points = 250
+
+[exits.partial_tp]
+trigger_r = 1.0
+percent = 50.0
+
+[exits.break_even]
+trigger_r = 1.0
+offset_r = 0.0
+
+[exits.trailing_structure]
+start_r = 1.5
+buffer_atr = 0.25

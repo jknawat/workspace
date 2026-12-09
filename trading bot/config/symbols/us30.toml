@@ -10,7 +10,7 @@
 
 symbol = "US30m"
 strategy = "ema_pullback"
-enabled = true
+enabled = false   # gold-only from 2026-11-24
 weight = 1.0          # gold carries 3.0; see [risk] in bot.toml for the split
 sides = ["LONG", "SHORT"]
 

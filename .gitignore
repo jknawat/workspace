@@ -1,0 +1,20 @@
+# build/env junk
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+dist/
+.scratch/
+*.db
+*.db.bak*
+.env
+# runtime flag
+trading bot/data/STOP
+# kept local only (not for the public repo)
+SMEmove/
+reimbursement/
+Drawing/
+EPE foam battery box/
+Gimbal MSTRM640/
+AlphaGimbal/
+Smart Drawing/

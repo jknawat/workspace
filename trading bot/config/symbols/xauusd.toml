@@ -7,7 +7,7 @@
 
 symbol = "XAUUSDm"
 strategy = "ema_pullback"
-enabled = true
+enabled = false   # replaced by USTECm ict_confluence 2026-11-24
 weight = 3.0
 sides = ["LONG", "SHORT"]   # both directions: bull and bear
 

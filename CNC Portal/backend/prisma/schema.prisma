@@ -1,0 +1,169 @@
+// Prisma schema — SQLite. Enum-like fields (role, status, tolerance, ...) are
+// plain strings validated at the application layer (Zod + TS unions in
+// src/lib/*), since SQLite has no native enum type for Prisma to map to.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  companyName  String
+  role         String   @default("customer") // "customer" | "admin"
+  createdAt    DateTime @default(now())
+  orders       Order[]
+}
+
+model Order {
+  id      String @id @default(cuid())
+  userId  String
+  user    User   @relation(fields: [userId], references: [id])
+
+  partName       String
+  materialId     String
+  process        String // "milling-3axis" | "milling-5axis" | "turning"
+  bboxXMm        Float
+  bboxYMm        Float
+  bboxZMm        Float
+  partVolumeCm3  Float? // null = estimated from bounding box
+  surfaceAreaCm2 Float?
+  complexity     String // "simple" | "moderate" | "complex"
+  tolerance      String // "standard" | "precision" | "high-precision"
+  finish         String // see FINISHES in src/lib/pricing.ts
+  threadedHoles  Int
+  quantity       Int
+
+  unitPrice             Float
+  setupCost             Float
+  grandTotal            Float
+  currency              String  @default("THB")
+  machiningMinPerPart   Float
+  partMassG             Float
+  stockDescription      String
+  geometryEstimated     Boolean
+  estimatedLeadTimeDays Int
+  breakdownJson         String // JSON-encoded QuoteLine[]
+  priceBreaksJson       String // JSON-encoded PriceBreak[]
+
+  status        String @default("quote_requested")
+  paymentStatus String @default("unpaid") // "unpaid" | "paid"
+  stripeSessionId       String?
+  stripePaymentIntentId String?
+
+  cadFile CadFile?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model CadFile {
+  id      String @id @default(cuid())
+  orderId String @unique
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  filename                String
+  storedPath              String
+  volumeCm3               Float
+  surfaceAreaCm2          Float
+  bboxXMm                 Float
+  bboxYMm                 Float
+  bboxZMm                 Float
+  triangleCount           Int
+  estimatedWallThicknessMm Float? // thin-wall DFM warning
+
+  uploadedAt DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Internal parts library: every part the shop has made, with its files, job
+// history and quality notes, so a part can be checked before it's remade.
+// ---------------------------------------------------------------------------
+
+model Part {
+  id            String @id @default(cuid())
+  partNo        String @unique
+  revision      String // current drawing revision
+  name          String
+  project       String
+  materialId    String
+  process       String
+  finish        String
+  tolerance     String
+  sizeXMm       Float
+  sizeYMm       Float
+  sizeZMm       Float
+  massG         Float?
+  threadedHoles Int    @default(0)
+  camProgram    String @default("")
+  fixture       String @default("")
+  notes         String @default("")
+
+  files        PartFile[]
+  revisions    PartRevision[]
+  jobs         Job[]
+  qualityNotes QualityNote[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model PartFile {
+  id         String   @id @default(cuid())
+  partId     String
+  part       Part     @relation(fields: [partId], references: [id], onDelete: Cascade)
+  filename   String
+  kind       String // "STEP" | "STL" | "PDF" | "OTHER"
+  revision   String
+  sizeBytes  Int
+  storedPath String // relative to UPLOAD_DIR
+  uploadedAt DateTime @default(now())
+}
+
+model PartRevision {
+  id       String   @id @default(cuid())
+  partId   String
+  part     Part     @relation(fields: [partId], references: [id], onDelete: Cascade)
+  revision String
+  date     DateTime @default(now())
+  change   String
+
+  @@unique([partId, revision])
+}
+
+model Job {
+  id              String    @id @default(cuid())
+  jobNo           String    @unique // J-YY-NNNN
+  partId          String
+  part            Part      @relation(fields: [partId], references: [id], onDelete: Cascade)
+  revision        String
+  startDate       DateTime
+  finishDate      DateTime? // null = still running
+  quantity        Int
+  scrap           Int       @default(0)
+  machine         String    @default("")
+  operator        String    @default("")
+  setupHours      Float     @default(0)
+  cycleMinPerPart Float     @default(0)
+  setupCost       Float     @default(0) // one-time, THB
+  perPartCost     Float     @default(0) // THB per part
+  note            String    @default("")
+  createdAt       DateTime  @default(now())
+}
+
+model QualityNote {
+  id       String   @id @default(cuid())
+  partId   String
+  part     Part     @relation(fields: [partId], references: [id], onDelete: Cascade)
+  jobNo    String?
+  date     DateTime @default(now())
+  severity String // "info" | "issue" | "critical"
+  text     String
+  resolved Boolean  @default(false)
+}
