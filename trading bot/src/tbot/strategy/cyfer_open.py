@@ -89,6 +89,18 @@ class CyferOpen(Strategy):
         # the only time a sweep may arm and an entry may fire
         "window_start": "09:30",
         "window_end": "11:00",
+        # Extra or replacement windows as [["03:00","04:00"], ["09:30","11:00"]].
+        # Empty = just window_start..window_end. Each window only sees the
+        # sessions that finished before it opens (the London window cannot
+        # sweep London itself) and has no London-vs-Asia bias.
+        "windows": [],
+        # "sessions": the course model (Asia/London/prev-day levels, 09:30 window).
+        # "rolling": any hour -- liquidity is the high/low of the last
+        # roll_hours, ignoring the most recent roll_exclude_hours. NOT from the
+        # course; there are no sessions to sweep at night.
+        "mode": "sessions",
+        "roll_hours": 8.0,
+        "roll_exclude_hours": 1.0,
         # which levels count as liquidity
         "levels": ["asia", "london", "pd"],
         # bias: if London already swept exactly one side of Asia, only trade
@@ -113,20 +125,31 @@ class CyferOpen(Strategy):
         "min_target_rr": 1.5,
         "tp_rr": 2.0,
         "max_trades_per_day": 1,
+        # ---- rules from "The Inner Circle Trader" book (all off by default) ----
+        "skip_weekdays": [],          # NY weekday ints, Mon=0. Book: Monday/Friday are not trade days
+        "daily_bias": "off",          # off | close: bias from yesterday's close vs PDH/PDL (book p.430-439)
+        "daily_inside": "skip",       # close inside prior range: skip | neutral
+        "open_filter": False,         # PO3: long only below / short only above the 00:00 NY open
+        "pd_filter": "off",           # off | prevday: long only in discount / short only in premium of PDH-PDL
+        "require_fvg": False,         # the shift must leave a real FVG (book: no FVG = no displacement)
+        "min_disp_atr": 0.0,          # body of the shifting candle >= x ATR (displacement)
+        "stdv_mult": 1.0,             # tp_mode "stdv": target = entry +- mult * Asia range
     }
 
     def __init__(self, cfg, spec) -> None:
         super().__init__(cfg, spec)
         self.filters = build_chain(cfg.filters, min_votes=getattr(cfg, "min_votes", 0))
         self.transitions: list[dict[str, Any]] = []
-        self._ws = _minutes(self.p("window_start"))
-        self._we = _minutes(self.p("window_end"))
+        wins = self.p("windows") or [[self.p("window_start"), self.p("window_end")]]
+        self._windows = [(_minutes(a), _minutes(b)) for a, b in wins]
+        self._ws, self._we = self._windows[0]
         self.reset()
 
     # ------------------------------------------------------------------ #
 
     def reset(self) -> None:
         self.day: date | None = None
+        self.map_key: tuple | None = None
         self.levels: dict[str, float] = {}
         self.bias: Side | None = None
         self.trades_today = 0
@@ -144,6 +167,8 @@ class CyferOpen(Strategy):
         self.zone: tuple[float, float] | None = None
         self.zone_kind = ""
         self.last_reject = ""
+        self.midnight_open: float | None = None
+        self.pd_levels: dict[str, float] | None = None
 
     @property
     def warmup(self) -> int:
@@ -178,15 +203,18 @@ class CyferOpen(Strategy):
         open_ = datetime.combine(day, datetime.min.time()) + timedelta(minutes=self._ws)
 
         asia: list[Bar] = []
+        midnight: float | None = None
         london: list[Bar] = []
         pre: list[Bar] = []                       # London start -> window open
         by_day: dict[date, list[Bar]] = {}
-        for j in range(i, max(-1, i - 900), -1):
+        for j in range(i, max(-1, i - 1800), -1):
             n = ny_naive(bars[j].ts)
-            if n < a0 - timedelta(days=4):
+            if n < a0 - timedelta(days=5):
                 break
             if n >= open_ and n.date() == day:
                 continue
+            if n.date() == day and n.hour == 0 and n.minute < 5:
+                midnight = bars[j].open
             if a0 <= n < a1:
                 asia.append(bars[j])
             if l0 <= n < l1:
@@ -200,7 +228,8 @@ class CyferOpen(Strategy):
         want = set(self.p("levels"))
         if "asia" in want and asia:
             lv["asia_hi"], lv["asia_lo"] = max(b.high for b in asia), min(b.low for b in asia)
-        if "london" in want and london:
+        london_done = _minutes(self.p("london_end")) <= self._ws
+        if "london" in want and london and london_done:
             lv["london_hi"], lv["london_lo"] = max(b.high for b in london), min(b.low for b in london)
         if "pd" in want:
             full = [d for d, bs in by_day.items() if len(bs) >= 50]
@@ -208,9 +237,32 @@ class CyferOpen(Strategy):
                 pdb = by_day[max(full)]
                 lv["pdh"], lv["pdl"] = max(b.high for b in pdb), min(b.low for b in pdb)
 
+        self.midnight_open = midnight
+        daily_skip = False
+        dbias: Side | None = None
+        if self.p("daily_bias") == "close":
+            fulld = sorted(d for d, bs in by_day.items() if len(bs) >= 50)
+            if len(fulld) >= 2:
+                d1, d0 = by_day[fulld[-1]], by_day[fulld[-2]]
+                h0, l0_ = max(b.high for b in d0), min(b.low for b in d0)
+                h1, l1_ = max(b.high for b in d1), min(b.low for b in d1)
+                c1 = max(d1, key=lambda b: b.ts).close
+                if c1 > h0:
+                    dbias = Side.LONG
+                elif c1 < l0_:
+                    dbias = Side.SHORT
+                elif h1 > h0 and c1 < h0:
+                    dbias = Side.SHORT          # swept PDH, closed back below
+                elif l1_ < l0_ and c1 > l0_:
+                    dbias = Side.LONG           # swept PDL, closed back above
+                elif self.p("daily_inside") == "skip":
+                    daily_skip = True
+            else:
+                daily_skip = self.p("daily_inside") == "skip"
+
         # Bias: did the pre-open session already sweep one side of Asia?
         bias: Side | None = None
-        if self.p("bias_mode") == "london_sweep" and asia and pre:
+        if self.p("bias_mode") == "london_sweep" and asia and pre and london_done:
             hi_swept = max(b.high for b in pre) > max(b.high for b in asia)
             lo_swept = min(b.low for b in pre) < min(b.low for b in asia)
             if hi_swept and not lo_swept:
@@ -218,9 +270,18 @@ class CyferOpen(Strategy):
             elif lo_swept and not hi_swept:
                 bias = Side.LONG
 
+        if dbias is not None:
+            bias = dbias
+        if daily_skip or day.weekday() in set(self.p("skip_weekdays") or []):
+            lv = {}
+        if self.day != day:
+            self.trades_today = 0
         self.day, self.levels, self.bias = day, lv, bias
-        self.trades_today = 0
-        self._to_scan(ctx, "new day")
+        self.pd_levels = {k: v for k, v in lv.items() if k in ("pdh", "pdl")} or None
+        if self.p("skip_weekdays") and day.weekday() in set(self.p("skip_weekdays")):
+            self.pd_levels = None
+        self.map_key = (day, self._ws)
+        self._to_scan(ctx, "new window")
 
     # ------------------------------------------------------------------ #
     # Bar handling
@@ -231,18 +292,42 @@ class CyferOpen(Strategy):
             return None
 
         n = ny_naive(ctx.bar.ts)
+        if self.p("mode") == "rolling":
+            return self._on_bar_rolling(ctx, n)
         mins = n.hour * 60 + n.minute
-        if mins < self._ws or mins >= self._we:
-            # Outside the window: nothing armed survives past it.
+        active = next(((a, b) for a, b in self._windows if a <= mins < b), None)
+        if active is None:
+            # Outside every window: nothing armed survives past it.
             if self.stage != "scan":
                 self._to_scan(ctx, "window closed")
             return None
+        self._ws, self._we = active
 
-        if self.day != n.date():
+        if self.map_key != (n.date(), self._ws):
             self._build_map(ctx)
         if not self.levels or self.trades_today >= int(self.p("max_trades_per_day")):
             return None
 
+        if self.stage == "scan":
+            self._look_for_sweep(ctx)
+        elif self.stage == "swept":
+            self._look_for_shift(ctx)
+        if self.stage == "shifted":
+            return self._look_for_entry(ctx)
+        return None
+
+    def _on_bar_rolling(self, ctx: BarContext, n: datetime) -> Signal | None:
+        if self.day != n.date():
+            self.day, self.trades_today = n.date(), 0
+        if self.trades_today >= int(self.p("max_trades_per_day")):
+            return None
+        if self.stage == "scan" and self.side is None:
+            lb = int(float(self.p("roll_hours")) * 12)
+            ex = int(float(self.p("roll_exclude_hours")) * 12)
+            seg = ctx.bars[max(0, ctx.i - lb): ctx.i - ex]
+            if len(seg) < max(12, lb // 2):
+                return None
+            self.levels = {"roll_hi": max(b.high for b in seg), "roll_lo": min(b.low for b in seg)}
         if self.stage == "scan":
             self._look_for_sweep(ctx)
         elif self.stage == "swept":
@@ -306,6 +391,12 @@ class CyferOpen(Strategy):
     def _level_taken(self, ctx: BarContext, level: float, high_side: bool) -> bool:
         """Was ``level`` already traded through earlier in today's window?"""
         bars = ctx.bars
+        if self.p("mode") == "rolling":
+            ex = int(float(self.p("roll_exclude_hours")) * 12)
+            return any(
+                (b.high > level) if high_side else (b.low < level)
+                for b in bars[max(0, ctx.i - ex): ctx.i]
+            )
         for j in range(ctx.i - 1, max(-1, ctx.i - 60), -1):
             n = ny_naive(bars[j].ts)
             if n.date() != self.day or n.hour * 60 + n.minute < self._ws:
@@ -337,8 +428,12 @@ class CyferOpen(Strategy):
         shifted = bar.close < self.mss_level if self.side is Side.SHORT else bar.close > self.mss_level
         if not shifted:
             return
+        min_disp = float(self.p("min_disp_atr"))
+        if min_disp > 0 and abs(bar.close - bar.open) < min_disp * ctx.require("atr"):
+            self._to_scan(ctx, "weak shift candle (no displacement)")
+            return
         zone = self._find_zone(ctx)
-        if zone is None:
+        if zone is None or (self.p("require_fvg") and zone[1] != "fvg"):
             self._to_scan(ctx, "shift but no FVG/box")
             return
         self.zone, self.zone_kind = zone
@@ -404,6 +499,17 @@ class CyferOpen(Strategy):
             self._to_scan(ctx, self.last_reject)
             return None
 
+        if self.p("open_filter") and self.midnight_open is not None:
+            wrong = (side is Side.LONG and entry > self.midnight_open) or (side is Side.SHORT and entry < self.midnight_open)
+            if wrong != (self.p("open_filter") == "invert"):
+                self._to_scan(ctx, "wrong side of 00:00 open")
+                return None
+        if self.p("pd_filter") == "prevday" and self.pd_levels and len(self.pd_levels) == 2:
+            eq = (self.pd_levels["pdh"] + self.pd_levels["pdl"]) / 2
+            if (side is Side.LONG and entry > eq) or (side is Side.SHORT and entry < eq):
+                self._to_scan(ctx, "wrong side of previous-day equilibrium")
+                return None
+
         tp, kind = self._target(side, entry, risk)
         self.trades_today += 1
         sig = Signal(
@@ -428,6 +534,10 @@ class CyferOpen(Strategy):
 
     def _target(self, side: Side, entry: float, risk: float) -> tuple[float, str]:
         rr = entry + float(self.p("tp_rr")) * risk * side.sign
+        if self.p("tp_mode") == "stdv":
+            rng = self.levels.get("asia_hi", 0.0) - self.levels.get("asia_lo", 0.0)
+            dist = max(rng * float(self.p("stdv_mult")), float(self.p("min_target_rr")) * risk)
+            return entry + dist * side.sign, "stdv"
         if self.p("tp_mode") != "liquidity":
             return rr, "rr"
         need = float(self.p("min_target_rr")) * risk
@@ -439,9 +549,11 @@ class CyferOpen(Strategy):
     # ------------------------------------------------------------------ #
 
     def _to_scan(self, ctx: BarContext, reason: str) -> None:
-        keep = (self.day, self.levels, self.bias, self.trades_today, self.last_reject)
+        keep = (self.day, self.map_key, self.levels, self.bias, self.trades_today, self.last_reject,
+                self.midnight_open, self.pd_levels)
         self.reset()
-        self.day, self.levels, self.bias, self.trades_today, self.last_reject = keep
+        (self.day, self.map_key, self.levels, self.bias, self.trades_today, self.last_reject,
+         self.midnight_open, self.pd_levels) = keep
         self._log(ctx, "scan", reason=reason)
 
     def _log(self, ctx: BarContext, event: str, **fields: Any) -> None:

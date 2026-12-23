@@ -50,3 +50,14 @@ if __name__ == "__main__":
         pn = [p for r in res if r["label"] == label for p in r["pnls"].get("USTECm", [])]
         mean, t = lab.t_stat(pn)
         print(f"{label:<32} trades {len(pn):>4}  mean {mean:+7.2f}  t {t:+5.2f}")
+
+
+ALLDAY = {"session": {"start": "00:00", "end": "23:59", "weekdays": [0, 1, 2, 3, 4]}}
+ROLL = {"mode": "rolling", "window_start": "00:00", "window_end": "23:59", "bias_mode": "none"}
+ROLL_VARIANTS = {
+    "sessions (current)": cyfer(),
+    "24h rolling 8h/1h, max1": cyfer({**ROLL}, **ALLDAY),
+    "24h rolling 8h/1h, max3": cyfer({**ROLL, "max_trades_per_day": 3}, **ALLDAY),
+    "24h rolling 4h/1h, max3": cyfer({**ROLL, "roll_hours": 4.0, "max_trades_per_day": 3}, **ALLDAY),
+    "24h rolling 12h/2h, max3": cyfer({**ROLL, "roll_hours": 12.0, "roll_exclude_hours": 2.0, "max_trades_per_day": 3}, **ALLDAY),
+}
