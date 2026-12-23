@@ -207,7 +207,7 @@ class CyferOpen(Strategy):
         london: list[Bar] = []
         pre: list[Bar] = []                       # London start -> window open
         by_day: dict[date, list[Bar]] = {}
-        for j in range(i, max(-1, i - 1800), -1):
+        for j in range(i, max(-1, i - 9000), -1):
             n = ny_naive(bars[j].ts)
             if n < a0 - timedelta(days=5):
                 break
@@ -322,8 +322,9 @@ class CyferOpen(Strategy):
         if self.trades_today >= int(self.p("max_trades_per_day")):
             return None
         if self.stage == "scan" and self.side is None:
-            lb = int(float(self.p("roll_hours")) * 12)
-            ex = int(float(self.p("roll_exclude_hours")) * 12)
+            bph = self._bars_per_hour(ctx)
+            lb = int(float(self.p("roll_hours")) * bph)
+            ex = int(float(self.p("roll_exclude_hours")) * bph)
             seg = ctx.bars[max(0, ctx.i - lb): ctx.i - ex]
             if len(seg) < max(12, lb // 2):
                 return None
@@ -388,11 +389,17 @@ class CyferOpen(Strategy):
                 self._log(ctx, "swept", level=name, extreme=self.extreme)
             return
 
+    @staticmethod
+    def _bars_per_hour(ctx: BarContext) -> float:
+        b = ctx.bars
+        step = (b[-1].ts - b[-2].ts).total_seconds() if len(b) > 1 else 300.0
+        return 3600.0 / max(60.0, step)
+
     def _level_taken(self, ctx: BarContext, level: float, high_side: bool) -> bool:
         """Was ``level`` already traded through earlier in today's window?"""
         bars = ctx.bars
         if self.p("mode") == "rolling":
-            ex = int(float(self.p("roll_exclude_hours")) * 12)
+            ex = int(float(self.p("roll_exclude_hours")) * self._bars_per_hour(ctx))
             return any(
                 (b.high > level) if high_side else (b.low < level)
                 for b in bars[max(0, ctx.i - ex): ctx.i]

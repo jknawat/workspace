@@ -1,76 +1,34 @@
-# Nasdaq 100 (USTECm at Exness), traded on ICT/SMC structure.
+# Nasdaq 100 (USTECm at Exness) on the CYFER course 9:30 model (cyfer_open).
 #
-# Switched on 2026-11-24, replacing gold's ema_pullback. Built from the
-# gbpusd.toml ICT template; bounds below come from profile_symbol.py on 20,000
-# real M5 bars (2026-08-13 -> 2026-11-24).
-#
-# NOT BACKTESTED. ict_confluence needs MT5's structure snapshot, which CSV
-# replay does not have (docs/ICT_STRATEGY.md, docs/BACKTEST_FINDINGS.md). The
-# demo account is the test. Journal every signal and review before trusting it.
-#
-# Needs the SMC_Snapshot_Export EA attached to a USTECm M5 chart. Without a
-# fresh USTECm_M5.json this symbol takes no trades at all -- it fails closed.
+# Switched 2026-12-09 (London+NY windows added the same day) from ict_confluence, which needed the MT5 snapshot EA and
+# so could not trade. cyfer_open reads candles only. Backtest 2025-05..2026-10:
+# positive in all 3 periods but t=0.74 over 64 trades -- NOT proven. Demo only.
+# Rules and results: docs/CYFER_OPEN.md. To go back: git checkout the previous
+# version of this file (strategy = "ict_confluence").
 
 symbol = "USTECm"
-strategy = "ict_confluence"
+strategy = "cyfer_open"
 enabled = true
 weight = 1.0
 sides = ["LONG", "SHORT"]
 
 [session]
-start = "07:00"       # UTC. London open through the New York afternoon.
-end = "20:00"
+start = "00:00"       # UTC; wide on purpose, the strategy applies its own New York windows
+end = "23:59"
 weekdays = [0, 1, 2, 3, 4]
 
 [params]
-zone_concepts = ["ORDER_BLOCK", "FVG", "BREAKER"]
-zone_states = []
-# 1 price point = 100 broker points here. 300 points = 3.0 index points,
-# about 12% of a median ATR -- a near-miss wick still counts.
-zone_tolerance_points = 300.0
-zone_max_age_minutes = 480.0
-zone_min_strength = 0.0
-
-require_bias = true
-bias_concepts = ["BOS", "CHOCH", "MSS"]
-
-confirmation = "candle"
-confirm_max_bars = 3
-
-# Median ATR(14) 25.4 index points. min_sl_atr 0.5 keeps the stop >= ~12.7
-# points, so $10 risk never asks for more than ~0.8 lots.
-atr_period = 14
-sl_buffer_atr = 0.5
-min_sl_atr = 0.5
-max_sl_atr = 6.0
-target = "rr"
-tp_rr = 2.0
-cooldown_bars = 6
-one_entry_per_zone = true
-
-[filters.ict_snapshot]
-concepts = ["ORDER_BLOCK", "FVG"]
+# New York time. London 02:00-05:00 then the 09:30 open; one trade per day total.
+# Backtest (docs/CYFER_OPEN.md): 95 trades, positive in all 3 periods, t=1.31 --
+# better than NY-only but NOT proven. The course's own 03:00-04:00 hour lost.
+windows = [["02:00", "05:00"], ["09:30", "11:00"]]
+tp_mode = "rr"
+tp_rr = 3.0
+max_trades_per_day = 3
 
 [filters.session]
 
-[filters.ict_killzone]
-names = ["london", "new york"]
-
-[filters.ict_premium_discount]
-
-# Measured spread 112 points (1.12 index points) outside US hours. 250 leaves
-# headroom for the open without letting news spikes through.
 [filters.spread]
 max_points = 250
 
-[exits.partial_tp]
-trigger_r = 1.0
-percent = 50.0
-
-[exits.break_even]
-trigger_r = 1.0
-offset_r = 0.0
-
-[exits.trailing_structure]
-start_r = 1.5
-buffer_atr = 0.25
+# 1:3 fixed target; no partial exit / break-even (backtest: London+NY, 65 trades, 32% win, t +1.12)
