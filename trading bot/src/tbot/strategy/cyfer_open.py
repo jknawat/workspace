@@ -511,6 +511,9 @@ class CyferOpen(Strategy):
                 return None
 
         tp, kind = self._target(side, entry, risk)
+        if tp is None:
+            self._to_scan(ctx, "no liquidity target at required R:R")
+            return None
         self.trades_today += 1
         sig = Signal(
             symbol=ctx.symbol,
@@ -532,7 +535,7 @@ class CyferOpen(Strategy):
         self._to_scan(ctx, "entered")
         return sig
 
-    def _target(self, side: Side, entry: float, risk: float) -> tuple[float, str]:
+    def _target(self, side: Side, entry: float, risk: float) -> tuple[float | None, str]:
         rr = entry + float(self.p("tp_rr")) * risk * side.sign
         if self.p("tp_mode") == "stdv":
             rng = self.levels.get("asia_hi", 0.0) - self.levels.get("asia_lo", 0.0)
@@ -543,6 +546,8 @@ class CyferOpen(Strategy):
         need = float(self.p("min_target_rr")) * risk
         ahead = [v for v in self.levels.values() if (v - entry) * side.sign >= need]
         if not ahead:
+            if self.params.get("require_target"):
+                return None, "none"
             return rr, "rr (no liquidity ahead)"
         return (min(ahead) if side is Side.LONG else max(ahead)), "liquidity"
 

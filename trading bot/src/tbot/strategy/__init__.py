@@ -6,6 +6,7 @@ config.
 """
 
 from . import (  # noqa: F401
+    book_model,
     cyfer_open,
     donchian_breakout,
     ema_pullback,
