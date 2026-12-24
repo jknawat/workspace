@@ -7,6 +7,19 @@ It was built from Jack's real projects; the tag in brackets says where a rule wa
 
 The goal is the same process, the same checks and the same report format every time. Follow the stages and templates as written; don't invent a new format per project.
 
+## 0. Principles (these don't change, whatever the tool or project)
+
+1. **Understand before making.** The real need, the real parts and the real current state come first.
+2. **Cheap before expensive.** Find mistakes in a sketch or quick model, not in detail work or a finished part.
+3. **Real over assumed.** Measure, calculate or cite. Mark every guess as a guess.
+4. **Every change has side effects.** Find them before changing, and touch as little as possible.
+5. **Simple wins.** Fewer parts, fewer steps, standard sizes, easy to make and assemble.
+6. **The maker is not the checker.** Someone independent tries to break it, then a real test decides.
+7. **Jack decides direction; Claude does the work** and recommends one best answer.
+8. **Leave it so anyone can continue** from the files alone, on any computer.
+
+If a case isn't covered below, decide from these. Sections 1 to 3, 5 and 6 are the method. Section 4 is today's tools and values: update it when they change.
+
 ## 1. First, decide what kind of request it is
 
 | Type | Looks like | Do |
@@ -94,7 +107,9 @@ If he says "back" or "undo", restore exactly the previous version first.
 - Reopen the exported files to check size and body count.
 - Real test results go back into stage 6.
 
-## 4. Fixed rules
+## 4. Current tools, team and values (last checked 2026-12-24)
+
+If a tool or agent named here no longer exists, use its closest replacement and keep the rule's purpose.
 
 **Fusion**
 - One file per design. New work goes in its own named component. Hide Jack's old parts, don't delete them.
@@ -160,4 +175,8 @@ Top section **START HERE**, kept under 60 lines: last update, stage now (1 to 7)
 - Could a real person buy, make and assemble it?
 - Is the README updated?
 
-When Jack corrects how we work, propose the one-line change to this file so every project gets it.
+## 7. How this file gets better
+
+- When Jack corrects how we work, or a finished job or real test teaches something, propose **one line** and where it goes. Change this file only after he says yes.
+- Add a rule only if it would help **other** projects too. Project details belong in that project's `README.md`.
+- Replace or merge the old rule; never leave two that disagree. Keep the file under 200 lines, and remove rules that no longer help.
